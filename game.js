@@ -191,7 +191,7 @@ function Host() {
       stage = `<div class="stage"><small class="status">Turn ${Math.floor(S.turn / 2) + 1}</small><div class="serif">${esc(n[me])}'s turn</div><p class="status">${esc(say || S.log)}</p></div>`;
     }
     const rooms = PLACES.map((pl, i) => `<div class="rm" role="img" aria-label="${esc(pl.n)}">${roomSVG(i)}${esc(pl.n.replace(/^The /, ""))}<span class="tk">${[0, 1].map(k => S.room[k] === i ? `<i style="background:${DOT[k]}" title="${esc(n[k])}"></i>` : "").join("")}</span></div>`).join("");
-    const who = [0, 1].map(k => `<div class="seat ${S.phase !== "end" && cur() === k ? "on" : ""}"><b style="color:${DOT[k]}">●</b> ${esc(n[k])}<div class="off">${online(k) ? "phone connected" : "phone not connected"}${S.lose[k] ? " · misses a turn" : ""}</div></div>`).join("");
+    const who = [0, 1].map(k => `<div class="seat ${S.phase !== "end" && cur() === k ? "on" : ""}"><b style="color:${DOT[k]}">●</b> ${esc(n[k])}<div class="off">${online(k) ? "phone connected" : "phone not connected"}${S.lose[k] && S.phase !== "end" ? " · misses a turn" : ""}</div></div>`).join("");
     app.innerHTML = `<main>${bar(`<span class="note">${code}</span>`)}<div class="hostgrid"><div>${stage}</div><div><div class="seats">${who}</div><div class="rooms">${rooms}</div><p class="status">${esc(status)}</p><p><button class="ghost" id="leave" style="width:100%">End this game</button></p></div></div>${S.paused ? pauseHTML(S.safe) : ""}</main>`;
     wireBar(() => act(-1, { t: "safe" }), render);
     app.querySelectorAll("[data-h]").forEach(b => b.onclick = () => act(-1, { t: "pop", h: b.dataset.h, id: S.q[0]?.id }));
