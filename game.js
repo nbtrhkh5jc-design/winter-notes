@@ -67,9 +67,9 @@ function wireBar(onSafe, onRepaint) {
    THE TABLE (iPad)
    ===================================================================== */
 function Host() {
-  const LV = ["Teasing", "Intense"];
+  const LV = ["Teasing", "Intense", "Scorching"];
   /* card editor data: same lists and ids as the single-iPad version, so backups move between them */
-  const lv = o => [0, 1].map(l => ({ label: LV[l], obj: o.t, key: l }));
+  const lv = o => [0, 1, 2].map(l => ({ label: LV[l], obj: o.t, key: l }));
   const DECKS = [
     { id: "own", store: "own", name: "Your own dares", secs: [{ label: "All", obj: { get v() { return own; } }, key: "v" }], hint: "Mixed into the room dares about a third of the time." },
     { id: "forfeits", store: "forfeits", name: "Forfeits (wrong accusations)", secs: [{ label: "All", obj: { get v() { return forfeits; } }, key: "v" }] },
@@ -95,7 +95,7 @@ function Host() {
   const names = () => S.seats.map((s, i) => s?.name || `Player ${i + 1}`);
   const cur = () => S.turn % 2, oth = () => 1 - cur();
   const save = () => store.set("game", S);
-  const lines = (t, avoid) => { let pool = []; for (let l = 0; l < S.heat; l++) (t[l] || []).forEach(x => { pool.push(x); if (l === S.heat - 1) pool.push(x); }); let ok = pool.filter(x => !blocked(x) && x !== avoid); if (!ok.length) ok = pool.filter(x => !blocked(x)); return ok.length ? rnd(ok) : null; };
+  const lines = (t, avoid) => { let pool = []; for (let l = Math.max(0, S.heat - 2); l < S.heat; l++) (t[l] || []).forEach(x => { pool.push(x); if (l === S.heat - 1) pool.push(x); }); let ok = pool.filter(x => !blocked(x) && x !== avoid); if (!ok.length) ok = pool.filter(x => !blocked(x)); return ok.length ? rnd(ok) : null; };
   const itemOk = i => !(ITEMS[i].lim && limits.includes(ITEMS[i].lim));
 
   /* ---- link ---- */
@@ -251,7 +251,7 @@ function Host() {
       <div class="seats">${[0, 1].map(k => `<div class="seat ${S.seats[k] ? "on" : ""}">${S.seats[k] ? `<b style="color:${DOT[k]}">●</b> ${esc(n[k])}<div class="off">${online(k) ? "connected" : "not connected"}</div><button class="ghost" data-kick="${k}" style="margin-top:8px;min-height:40px;padding:4px 12px;font-size:14px">Remove</button>` : `<span class="off">Waiting for player ${k + 1}…</span>`}</div>`).join("")}</div>
       <p class="status">${esc(status)}</p></section>
       <label for="safe">Your safe word</label><input type="text" id="safe" maxlength="20" autocomplete="off" placeholder="e.g. Red" value="${esc(store.get("safe", ""))}">
-      <label>How intense?</label><div class="seg" id="heat"><button data-n="1" aria-pressed="${S.heat === 1}">Teasing</button><button data-n="2" aria-pressed="${S.heat === 2}">Intense</button></div>
+      <label>How intense?</label><div class="seg" id="heat"><button data-n="1" aria-pressed="${S.heat === 1}">Teasing</button><button data-n="2" aria-pressed="${S.heat === 2}">Intense</button><button data-n="3" aria-pressed="${S.heat === 3}">Scorching</button></div>
       <label>Game length</label><div class="seg" id="len">${[[0, "No clock"], [30, "30 min"], [45, "45 min"], [60, "1 hour"], [90, "1½ hours"]].map(([v, l]) => `<button data-n="${v}" aria-pressed="${S.len === v}">${l}</button>`).join("")}</div>
       <label>Action dice</label><div class="seg" id="dice">${[[1, "Every turn"], [2, "Every other turn"], [0, "Off"]].map(([v, l]) => `<button data-n="${v}" aria-pressed="${S.dice === v}">${l}</button>`).join("")}</div>
       <p style="margin-top:20px"><button class="big" id="start" ${S.seats[0] && S.seats[1] ? "" : "disabled"}>${S.seats[0] && S.seats[1] ? "Break the seal" : "Waiting for both phones"}</button></p>
