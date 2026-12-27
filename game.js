@@ -14,6 +14,10 @@ function toast(t) { const e = $("toast"); e.textContent = t; e.classList.remove(
 const cardHTML = (id, cls = "") => { const c = CARD(id); return `<div class="cd ${id[0]} ${cls}"><small>${KIND[id[0]]}</small><b>${esc(c.n)}</b></div>`; };
 const roomSVG = i => `<svg viewBox="0 0 24 24">${PLACES[i].ic}</svg>`;
 const DOT = ["#ff6f91", "#7fd3ff"];
+const secsOf = t => { t = String(t || ""); let m = /(\d+)\s*seconds?/i.exec(t); if (m) return +m[1]; m = /(\d+)\s*minutes?/i.exec(t); if (m) return +m[1] * 60; if (/two minutes/i.test(t)) return 120; if (/a (whole |full )?minute/i.test(t)) return 60; return 0; };
+const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+setInterval(() => document.querySelectorAll("[data-until]").forEach(e => { e.textContent = fmt(Math.max(0, Math.ceil((+e.dataset.until - Date.now()) / 1000))); }), 250);
+const diceHTML = f => `<div class="dice">${f.map(x => `<div class="die">${esc(x)}</div>`).join("")}</div>`;
 
 /* ---------- sound ---------- */
 let ac, muted = store.get("muted", false);
@@ -70,9 +74,12 @@ function Host() {
     { id: "own", store: "own", name: "Your own dares", secs: [{ label: "All", obj: { get v() { return own; } }, key: "v" }], hint: "Mixed into the room dares about a third of the time." },
     { id: "forfeits", store: "forfeits", name: "Forfeits (wrong accusations)", secs: [{ label: "All", obj: { get v() { return forfeits; } }, key: "v" }] },
     { id: "finales", name: "Finale choices", secs: [{ label: "All", obj: { v: FINALES }, key: "v" }] },
-    ...PLACES.map((x, i) => ({ id: "p" + i, name: "Room dares: " + x.n, secs: lv(x) })),
+    ...PLACES.map((x, i) => ({ id: "p" + i, name: "Room actions: " + x.n, secs: lv(x), hint: "One of these happens when someone walks into this room. Add your own." })),
     ...ROLES.map((x, i) => ({ id: "r" + i, name: "Scene, who: " + x.n, secs: lv(x), hint: "{me} leads the scene. This sentence comes first." })),
-    ...ITEMS.map((x, i) => ({ id: "i" + i, name: "Scene, what: " + x.n, secs: lv(x), hint: "This sentence follows the who sentence." }))
+    ...ITEMS.map((x, i) => ({ id: "i" + i, name: "Scene, what: " + x.n, secs: lv(x), hint: "This sentence follows the who sentence." })),
+    { id: "dA", name: "Action dice 1: what you do", secs: lv(DICE.act), hint: "Rolled with dice 2 and 3, e.g. \"Kiss\" + \"{p}'s neck\" + \"for 30 seconds\"." },
+    { id: "dW", name: "Action dice 2: where", secs: lv(DICE.where), hint: "Use {p} for the partner, e.g. {p}'s neck." },
+    { id: "dH", name: "Action dice 3: how or how long", secs: lv(DICE.how), hint: "Anything with seconds or minutes gets a countdown timer." }
   ];
   const ORIG = {}; DECKS.forEach(d => ORIG[d.id] = d.secs.map(x => x.obj[x.key].slice()));
   const arr = (d, i) => d.secs[i].obj[d.secs[i].key];
@@ -82,8 +89,9 @@ function Host() {
 
   const code = store.get("code") || Array.from({ length: 4 }, () => "BCDFGHJKLMNPRSTVWXZ"[Math.floor(Math.random() * 19)]).join(""); store.set("code", code);
   let S = store.get("game", null);
-  const fresh = () => ({ phase: "lobby", seats: [null, null], safe: store.get("safe", "") || "Red", heat: store.get("heat", 2), env: null, deck: [], hands: [[], []], seen: [[], []], turn: 0, room: [-1, -1], lose: [0, 0], q: [], popId: 0, lastSugg: null, shown: null, winner: -1, finale: "", paused: false, log: "" });
+  const fresh = () => ({ phase: "lobby", seats: [null, null], safe: store.get("safe", "") || "Red", heat: store.get("heat", 2), env: null, deck: [], hands: [[], []], seen: [[], []], turn: 0, room: [-1, -1], lose: [0, 0], q: [], popId: 0, lastSugg: null, shown: null, winner: -1, finale: "", paused: false, log: "", len: store.get("len", 45), dice: store.get("dice", 1), endAt: 0, pausedAt: 0, final: null });
   if (!S || !S.seats) S = fresh();
+  if (S.len == null) { S.len = store.get("len", 45); S.dice = store.get("dice", 1); }
   const names = () => S.seats.map((s, i) => s?.name || `Player ${i + 1}`);
   const cur = () => S.turn % 2, oth = () => 1 - cur();
   const save = () => store.set("game", S);
@@ -112,7 +120,9 @@ function Host() {
     if (S.phase !== "lobby") { v.hand = S.hands[k]; v.seen = S.seen[k]; }
     if (S.q[0]) v.pop = popView();
     if (S.phase === "reveal" && k === cur()) v.reveal = { shown: S.shown, sugg: S.lastSugg };
-    if (S.phase === "end") { v.end = { winner: S.winner, env: S.env, finale: S.finale, choices: finales() }; }
+    if (S.phase === "end") { v.end = { winner: S.winner, env: S.env, finale: S.finale, choices: finales(), guesses: S.final && S.final.g }; }
+    if (S.endAt) v.left = Math.max(0, Math.ceil((S.endAt - (S.paused ? S.pausedAt : Date.now())) / 1000));
+    if (S.phase === "final") v.final = { mine: S.final.g[k], other: !!S.final.g[1 - k] };
     return v;
   }
   function send() { S.seats.forEach((s, k) => { if (s) link.send(s.pid, { t: "v", v: view(k) }); }); }
@@ -128,25 +138,42 @@ function Host() {
     S.hands = [[], []]; rest.forEach((id, k) => S.hands[k % 2].push(id));
     S.hands.forEach(h => h.sort());
     S.seen = [[], []]; S.turn = 0; S.room = [-1, -1]; S.lose = [0, 0]; S.winner = -1; S.q = []; S.finale = ""; S.paused = false; S.lastSugg = null; S.shown = null;
-    S.phase = "room"; S.log = `${names()[0]} goes first. Look at your cards on your phones.`;
+    S.endAt = S.len ? Date.now() + S.len * 60000 : 0; S.pausedAt = 0; S.final = null; S.endWarned = 0;
+    S.phase = turnPhase(); S.log = `${names()[0]} goes first. Look at your cards on your phones.`;
     sfx.low(); save(); send(); render();
   }
-  function endTurn() { S.turn++; S.phase = "room"; S.shown = null; S.lastSugg = null; S.log = ""; sfx.turn(); }
+  const timeUp = () => S.endAt && !S.paused && Date.now() >= S.endAt;
+  function turnPhase() { const me = cur(); if (S.lose[me] || !S.dice) return "room"; return S.dice === 1 || Math.floor(S.turn / 2) % 2 === 0 ? "roll" : "room"; }
+  function endTurn() { S.turn++; S.shown = null; S.lastSugg = null; S.log = ""; if (timeUp()) return startFinal(); S.phase = turnPhase(); sfx.turn(); }
+  function startFinal() { S.phase = "final"; S.q = []; S.final = { g: [null, null], order: [] }; S.log = "Time's up! Make your final accusations on your phones."; sfx.low(); }
+  function finishFinal() {
+    const g = S.final.g, sc = g.map(x => x.filter((id, j) => id === S.env[j]).length);
+    S.final.sc = sc;
+    if (sc[0] !== sc[1]) S.winner = sc[0] > sc[1] ? 0 : 1; else if (sc[0] === 3) S.winner = S.final.order[0]; else S.winner = -1;
+    if (S.winner < 0) { const f = FINALES.filter(x => !blocked(x)); S.finale = f.length ? rnd(f) : "Finish the night however you both like."; }
+    S.phase = "end"; S.log = ""; sfx.win();
+  }
+  function rollDice() { const f = k => lines(DICE[k].t) || ""; return [f("act"), f("where"), f("how")]; }
   function pushPop(p) { S.popId++; p.id = S.popId; S.q.push(p); S.phase = "pop"; }
   function popView() {
     const it = S.q[0], n = names(), me = it.who; let hi = "", tx = "", btns = [];
     if (it.type === "room") { hi = `${n[me]} enters ${PLACES[S.room[me]].n}.` + (it.own ? " One of your own dares:" : ""); tx = fill(it.text, me, n); btns = [["ok", "Done"], ["swap", "Swap it"], ["skip", "Skip"]]; }
     else if (it.type === "scene") { hi = `${n[me]} suggests ${ROLES[it.r].n}, with the ${ITEMS[it.i].n.toLowerCase()}, in ${PLACES[it.p].n}.`; tx = fill(it.text, me, n); btns = [["ok", "Scene played"], ["swap", "Swap the scene"], ["skip", "Skip the scene"]]; }
     else if (it.type === "forfeit") { hi = `Wrong! The envelope stays sealed, and ${n[me]} misses a turn. Forfeit:`; tx = fill(it.text, me, n); btns = [["ok", "Paid"], ["swap", "Swap it"], ["skip", "Let them off"]]; }
-    return { id: it.id, type: it.type, who: me, hi, tx, btns };
+    else if (it.type === "dice") { hi = `${n[me]} rolls the action dice.`; tx = fill(`${it.faces[0]} ${it.faces[1]}, ${it.faces[2]}.`, me, n); btns = [["ok", "Done"], ["swap", "Roll again"], ["skip", "Skip"]]; }
+    const secs = secsOf(tx), pv = { id: it.id, type: it.type, who: me, hi, tx, btns, secs };
+    if (it.type === "dice") pv.faces = it.faces.map(x => fill(x, me, n));
+    if (it.tEnd) pv.tLeft = Math.max(0, Math.ceil((it.tEnd - (S.paused ? S.pausedAt : Date.now())) / 1000));
+    return pv;
   }
   function sceneText(it) { it.rl = lines(ROLES[it.r].t, it.rl) || it.rl || `{me} plays ${ROLES[it.r].n.replace(/^The /, "the ")} and leads the scene.`; it.il = lines(ITEMS[it.i].t, it.il) || it.il || `Use the ${ITEMS[it.i].n.toLowerCase()} however {p} invites you to.`; it.text = `${PLACES[it.p].s}: ${it.rl} ${it.il}`; }
   function forfeitText(it) { const l = forfeits.filter(x => !blocked(x) && x !== it.text); it.text = l.length ? rnd(l) : "Kiss {p} wherever they point."; }
   function closePop(r) {
     const it = S.q[0]; if (!it) return;
-    if (r === "swap") { if (it.type === "room") { it.text = lines(PLACES[S.room[it.who]].t, it.text) || it.text; it.own = false; } else if (it.type === "scene") sceneText(it); else forfeitText(it); S.popId++; it.id = S.popId; sfx.card(); return; }
+    if (r === "swap") { it.tEnd = 0; it.rang = 0; if (it.type === "dice") { it.faces = rollDice(); S.popId++; it.id = S.popId; sfx.card(); return; } if (it.type === "room") { it.text = lines(PLACES[S.room[it.who]].t, it.text) || it.text; it.own = false; } else if (it.type === "scene") sceneText(it); else forfeitText(it); S.popId++; it.id = S.popId; sfx.card(); return; }
     S.q.shift();
-    if (it.type === "room") { S.phase = "sugg"; S.log = `${names()[it.who]} is choosing a suggestion on their phone.`; }
+    if (it.type === "dice") { S.phase = "room"; S.log = ""; if (timeUp()) startFinal(); }
+    else if (it.type === "room") { S.phase = "sugg"; S.log = `${names()[it.who]} is choosing a suggestion on their phone.`; }
     else if (it.type === "scene") {
       const me = it.who, o = 1 - me, ids = ["r" + it.r, "i" + it.i, "p" + it.p], has = ids.filter(id => S.hands[o].includes(id)), unseen = has.filter(id => !S.seen[me].includes(id));
       S.shown = has.length ? rnd(unseen.length ? unseen : has) : null; if (S.shown && !S.seen[me].includes(S.shown)) S.seen[me].push(S.shown);
@@ -158,10 +185,13 @@ function Host() {
   function finales() { return FINALES.filter(f => !blocked(f)).concat(own.length ? ["__own"] : []); }
   function act(k, m) {
     const me = cur();
-    if (m.t === "safe") { S.paused = true; }
-    else if (m.t === "pz") { if (!S.paused) return; S.paused = false; if (m.v === "a" && S.q[0]) closePop("skip"); if (m.v === "r") { S.phase = "lobby"; S.q = []; S.env = null; S.log = ""; } }
+    if (m.t === "safe") { if (!S.paused) { S.paused = true; S.pausedAt = Date.now(); } }
+    else if (m.t === "pz") { if (!S.paused) return; S.paused = false; const gap = Date.now() - (S.pausedAt || Date.now()); if (S.endAt) S.endAt += gap; if (S.q[0] && S.q[0].tEnd) S.q[0].tEnd += gap; if (m.v === "a" && S.q[0]) closePop("skip"); if (m.v === "r") { S.phase = "lobby"; S.q = []; S.env = null; S.log = ""; } }
     else if (S.paused) return;
     else if (m.t === "pop") { if (S.q[0] && m.id === S.q[0].id) closePop(m.h); }
+    else if (m.t === "timer") { const it = S.q[0]; if (!it || m.id !== it.id) return; const sec = popView().secs; if (!sec) return; it.tEnd = Date.now() + sec * 1000; it.rang = 0; sfx.turn(); }
+    else if (m.t === "roll") { if (S.phase !== "roll" || (k !== me && k !== -1)) return; pushPop({ type: "dice", who: me, faces: rollDice() }); sfx.card(); }
+    else if (m.t === "finalAcc") { if (S.phase !== "final" || k < 0 || S.final.g[k]) return; const g = ["r" + m.r, "i" + m.i, "p" + m.p]; if (!ROLES[m.r] || !S.deck.includes(g[1]) || !PLACES[m.p]) return; S.final.g[k] = g; S.final.order.push(k); if (S.final.g[0] && S.final.g[1]) finishFinal(); }
     else if (m.t === "room") { if (S.phase !== "room" || k !== me || S.lose[k]) return; const r = +m.r; if (!(r >= 0 && r < PLACES.length) || r === S.room[k]) return; S.room[k] = r; const okOwn = own.filter(x => !blocked(x)); const o1 = okOwn.length && Math.random() < .35 ? rnd(okOwn) : null; pushPop({ type: "room", who: k, text: o1 || lines(PLACES[r].t) || "Steal a long, slow kiss from {p}.", own: !!o1 }); sfx.card(); }
     else if (m.t === "skipturn") { if (S.phase !== "room" || k !== me || !S.lose[k]) return; S.lose[k] = 0; endTurn(); }
     else if (m.t === "sugg") { if (S.phase !== "sugg" || k !== me) return; const r = +m.r, i = +m.i; if (!ROLES[r] || !S.deck.includes("i" + i)) return; const it = { type: "scene", who: k, r, i, p: S.room[k] }; sceneText(it); pushPop(it); sfx.card(); }
@@ -179,26 +209,40 @@ function Host() {
     let stage = "";
     if (S.phase === "end") {
       const [r, i, p] = S.env;
-      stage = `<h1 style="text-align:center">${esc(n[S.winner])} solved it</h1><p style="text-align:center">The envelope held:</p><div class="env">${cardHTML(r)}${cardHTML(i)}${cardHTML(p)}</div>` +
-        (S.finale ? `<div class="stagecard"><div class="hi">Tonight's finale</div><div class="tx">${esc(S.finale)}</div><div class="hi">Safe word still applies: ${esc(S.safe)}.</div></div>` : `<p class="status">${esc(n[S.winner])} is choosing tonight's finale on their phone.</p>`) +
+      const fin = S.final && S.final.sc ? `<div class="seats">${[0, 1].map(k => `<div class="seat"><b style="color:${DOT[k]}">●</b> ${esc(n[k])} guessed<div class="off">${S.final.g[k].map(id => esc(CARD(id).n)).join(", ")}</div><b>${S.final.sc[k]} of 3 right</b></div>`).join("")}</div>` : "";
+      stage = `<h1 style="text-align:center">${S.winner < 0 ? "Nobody cracked it" : `${esc(n[S.winner])} ${S.final && S.final.sc ? "wins" : "solved it"}`}</h1><p style="text-align:center">The envelope held:</p><div class="env">${cardHTML(r)}${cardHTML(i)}${cardHTML(p)}</div>${fin}` +
+        (S.finale ? `<div class="stagecard"><div class="hi">${S.winner < 0 ? "A draw, so the envelope chose tonight's finale" : "Tonight's finale"}</div><div class="tx">${esc(S.finale)}</div><div class="hi">Safe word still applies: ${esc(S.safe)}.</div></div>` : `<p class="status">${esc(n[S.winner])} is choosing tonight's finale on their phone.</p>`) +
         `<p><button class="ghost" id="again" style="width:100%">Play again</button></p>`;
     } else if (S.q[0]) {
       const pv = popView();
-      stage = `<div class="stagecard"><div class="hi">${esc(pv.hi)}</div><div class="tx">${esc(pv.tx)}</div><div class="row">${pv.btns.map(([h, l], j) => `<button class="${j ? "c-no" : "c-yes"}" data-h="${h}">${esc(l)}</button>`).join("")}</div></div>`;
+      stage = `<div class="stagecard"><div class="hi">${esc(pv.hi)}</div>${pv.faces ? diceHTML(pv.faces) : ""}<div class="tx">${esc(pv.tx)}</div>${timerHTML(pv)}<div class="row">${pv.btns.map(([h, l], j) => `<button class="${j ? "c-no" : "c-yes"}" data-h="${h}">${esc(l)}</button>`).join("")}</div></div>`;
+    } else if (S.phase === "final") {
+      stage = `<div class="stage"><div class="serif">Time's up!</div><p class="status">Each of you makes a final accusation on your phone. Whoever gets the most right wins.</p><div class="seats">${[0, 1].map(k => `<div class="seat ${S.final.g[k] ? "on" : ""}">${esc(n[k])}<div class="off">${S.final.g[k] ? "locked in" : "thinking…"}</div></div>`).join("")}</div></div>`;
     } else {
       const me = cur();
-      const say = S.phase === "room" ? (S.lose[me] ? `${n[me]} misses this turn. Tap "Skip my turn" on your phone.` : `${n[me]}'s turn. Choose a room on your phone, or make an accusation.`) : S.log;
-      stage = `<div class="stage"><small class="status">Turn ${Math.floor(S.turn / 2) + 1}</small><div class="serif">${esc(n[me])}'s turn</div><p class="status">${esc(say || S.log)}</p></div>`;
+      const say = S.phase === "roll" ? `${n[me]}, roll the action dice on your phone.` : S.phase === "room" ? (S.lose[me] ? `${n[me]} misses this turn. Tap "Skip my turn" on your phone.` : `${n[me]}'s turn. Choose a room on your phone, or make an accusation.`) : S.log;
+      stage = `<div class="stage"><small class="status">Turn ${Math.floor(S.turn / 2) + 1}</small><div class="serif">${esc(n[me])}'s turn</div><p class="status">${esc(say || S.log)}</p>${S.phase === "roll" ? `<button class="big" id="hroll">Roll the dice here</button>` : ""}</div>`;
     }
     const rooms = PLACES.map((pl, i) => `<div class="rm" role="img" aria-label="${esc(pl.n)}">${roomSVG(i)}${esc(pl.n.replace(/^The /, ""))}<span class="tk">${[0, 1].map(k => S.room[k] === i ? `<i style="background:${DOT[k]}" title="${esc(n[k])}"></i>` : "").join("")}</span></div>`).join("");
     const who = [0, 1].map(k => `<div class="seat ${S.phase !== "end" && cur() === k ? "on" : ""}"><b style="color:${DOT[k]}">●</b> ${esc(n[k])}<div class="off">${online(k) ? "phone connected" : "phone not connected"}${S.lose[k] && S.phase !== "end" ? " · misses a turn" : ""}</div></div>`).join("");
-    app.innerHTML = `<main>${bar(`<span class="note">${code}</span>`)}<div class="hostgrid"><div>${stage}</div><div><div class="seats">${who}</div><div class="rooms">${rooms}</div><p class="status">${esc(status)}</p><p><button class="ghost" id="leave" style="width:100%">End this game</button></p></div></div>${S.paused ? pauseHTML(S.safe) : ""}</main>`;
+    app.innerHTML = `<main>${bar(`${clockHTML()}<span class="note">${code}</span>`)}<div class="hostgrid"><div>${stage}</div><div><div class="seats">${who}</div><div class="rooms">${rooms}</div><p class="status">${esc(status)}</p><p><button class="ghost" id="leave" style="width:100%">End this game</button></p></div></div>${S.paused ? pauseHTML(S.safe) : ""}</main>`;
     wireBar(() => act(-1, { t: "safe" }), render);
     app.querySelectorAll("[data-h]").forEach(b => b.onclick = () => act(-1, { t: "pop", h: b.dataset.h, id: S.q[0]?.id }));
+    app.querySelectorAll("[data-timer]").forEach(b => b.onclick = () => act(-1, { t: "timer", id: S.q[0]?.id }));
+    const hr = $("hroll"); if (hr) hr.onclick = () => act(-1, { t: "roll" });
     app.querySelectorAll("[data-z]").forEach(b => b.onclick = () => act(-1, { t: "pz", v: b.dataset.z }));
     const again = $("again"); if (again) again.onclick = () => { S.phase = "lobby"; S.env = null; save(); send(); render(); };
     const leave = $("leave"); leave.onclick = () => { if (!leave.dataset.sure) { leave.dataset.sure = 1; leave.textContent = "Tap again to end the game"; return; } S.phase = "lobby"; S.q = []; S.env = null; save(); send(); render(); };
   }
+  function clockHTML() { if (!S.endAt || S.phase === "end") return ""; if (S.phase === "final" || timeUp()) return `<span class="clock up">Time's up</span>`; return S.paused ? `<span class="clock">${fmt(Math.ceil((S.endAt - S.pausedAt) / 1000))}</span>` : `<span class="clock" data-until="${S.endAt}">${fmt(Math.ceil((S.endAt - Date.now()) / 1000))}</span>`; }
+  function timerHTML(pv) { const it = S.q[0]; if (!pv.secs) return ""; if (it.tEnd) return S.paused ? `<div class="timer">${fmt(pv.tLeft)}</div>` : `<div class="timer" data-until="${it.tEnd}">${fmt(pv.tLeft)}</div>`; return `<p><button class="ghost dark" data-timer>Start the ${fmt(pv.secs)} timer</button></p>`; }
+  setInterval(() => {
+    if (S.phase === "lobby" || S.phase === "end" || S.paused) return;
+    const it = S.q[0];
+    if (it && it.tEnd && !it.rang && Date.now() >= it.tEnd) { it.rang = 1; sfx.reveal(); toast("Time!"); }
+    if (S.endAt && !S.endWarned && Date.now() >= S.endAt) { S.endWarned = 1; toast("Time's up! Finish this turn"); render(); }
+    if (timeUp() && (S.phase === "room" || S.phase === "roll") && !S.q.length) { startFinal(); save(); send(); render(); }
+  }, 500);
   function qr() { try { const q = qrcode(0, "M"); q.addData(location.href.split("#")[0] + "#join=" + code); q.make(); return q.createSvgTag({ cellSize: 4, margin: 3, scalable: true }); } catch { return ""; } }
   function renderLobby() {
     const n = names();
@@ -208,14 +252,21 @@ function Host() {
       <p class="status">${esc(status)}</p></section>
       <label for="safe">Your safe word</label><input type="text" id="safe" maxlength="20" autocomplete="off" placeholder="e.g. Red" value="${esc(store.get("safe", ""))}">
       <label>How intense?</label><div class="seg" id="heat"><button data-n="1" aria-pressed="${S.heat === 1}">Teasing</button><button data-n="2" aria-pressed="${S.heat === 2}">Intense</button></div>
+      <label>Game length</label><div class="seg" id="len">${[[0, "No clock"], [30, "30 min"], [45, "45 min"], [60, "1 hour"], [90, "1½ hours"]].map(([v, l]) => `<button data-n="${v}" aria-pressed="${S.len === v}">${l}</button>`).join("")}</div>
+      <label>Action dice</label><div class="seg" id="dice">${[[1, "Every turn"], [2, "Every other turn"], [0, "Off"]].map(([v, l]) => `<button data-n="${v}" aria-pressed="${S.dice === v}">${l}</button>`).join("")}</div>
       <p style="margin-top:20px"><button class="big" id="start" ${S.seats[0] && S.seats[1] ? "" : "disabled"}>${S.seats[0] && S.seats[1] ? "Break the seal" : "Waiting for both phones"}</button></p>
       <div class="row" style="margin-top:12px"><button class="ghost" id="limBtn">Limits${limits.length ? ` (${limits.length})` : ""}</button><button class="ghost" id="ownBtn">Your own dares${own.length ? ` (${own.length})` : ""}</button></div>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="roomBtn">Room actions</button><button class="ghost" id="diceBtn">Edit the dice</button></div>
       <div class="row" style="margin-top:10px"><button class="ghost" id="edBtn">Edit all the cards</button><button class="ghost" id="howBtn">How to play</button></div>
       <p class="note" style="margin-top:14px">For two consenting adults. Agree your limits first. Your own dares, edits and limits are kept only on this iPad. Say your safe word, or tap the red button on any screen, and everything stops.</p>
       ${sheet}</main>`;
     wireBar(() => {}, render);
     $("start").onclick = () => { if (S.seats[0] && S.seats[1]) start(); };
     $("safe").oninput = e => store.set("safe", e.target.value);
+    $("len").onclick = e => { const b = e.target.closest("button"); if (!b) return; S.len = +b.dataset.n; store.set("len", S.len); save(); render(); };
+    $("dice").onclick = e => { const b = e.target.closest("button"); if (!b) return; S.dice = +b.dataset.n; store.set("dice", S.dice); save(); render(); };
+    $("roomBtn").onclick = () => openEd(DECKS.findIndex(d => d.id === "p0"));
+    $("diceBtn").onclick = () => openEd(DECKS.findIndex(d => d.id === "dA"));
     $("heat").onclick = e => { const b = e.target.closest("button"); if (!b) return; S.heat = +b.dataset.n; store.set("heat", S.heat); save(); render(); };
     app.querySelectorAll("[data-kick]").forEach(b => b.onclick = () => { const k = +b.dataset.kick; if (S.seats[k]) link.send(S.seats[k].pid, { t: "full" }); S.seats[k] = null; save(); render(); });
     $("limBtn").onclick = () => { sheet = "lim"; drawSheet(); };
@@ -232,7 +283,7 @@ function Host() {
     document.querySelector(".sheet")?.remove();
     const div = document.createElement("div"); div.className = "sheet"; div.setAttribute("role", "dialog");
     if (sheet === "lim") div.innerHTML = `<div><h2 style="font-size:28px">Limits</h2><p style="color:var(--dim);font-size:15px">Tick anything either of you doesn't want tonight. Items you rule out are taken out of the mystery completely.</p><div class="limits">${LIMITS.map(([k, l]) => `<label><input type="checkbox" data-k="${k}" ${limits.includes(k) ? "checked" : ""}>${esc(l)}</label>`).join("")}</div><p><button class="big" data-close>Done</button></p></div>`;
-    if (sheet === "how") div.innerHTML = `<div><h2 style="font-size:28px">How to play</h2><ol style="padding-left:1.2em;line-height:1.55"><li>One <b>who</b>, one <b>what</b> and one <b>where</b> card are sealed in the envelope. The rest are dealt to your phones.</li><li>On your turn, pick a room on your phone. The room's dare appears on the iPad.</li><li>Then suggest who took charge and what they used, in that room. You both play that scene.</li><li>If your partner holds any of those cards, your phone secretly shows you one. If not, they're in the envelope… or in your own hand.</li><li>Your phone's notebook ticks off everything you've seen. When you know all three, accuse on your phone instead of moving. Right: you win, and the envelope becomes tonight. Wrong: a forfeit and a missed turn.</li></ol><p class="note">Safe word or red button on any screen: everything stops. Amber skips the current card.</p><p><button class="big" data-close>Got it</button></p></div>`;
+    if (sheet === "how") div.innerHTML = `<div><h2 style="font-size:28px">How to play</h2><ol style="padding-left:1.2em;line-height:1.55"><li>One <b>who</b>, one <b>what</b> and one <b>where</b> card are sealed in the envelope. The rest are dealt to your phones.</li><li>On your turn, roll the action dice first (if they're on), then pick a room on your phone. The room's action appears on the iPad. Anything timed gets a countdown.</li><li>Then suggest who took charge and what they used, in that room. You both play that scene.</li><li>If your partner holds any of those cards, your phone secretly shows you one. If not, they're in the envelope… or in your own hand.</li><li>Your phone's notebook ticks off everything you've seen. When you know all three, accuse on your phone instead of moving. Right: you win, and the envelope becomes tonight. Wrong: a forfeit and a missed turn.</li><li>With a game clock, when time runs out you each make a final accusation on your phone. Most right wins; a draw lets the envelope choose the finale.</li></ol><p class="note">Safe word or red button on any screen: everything stops. Amber skips the current card.</p><p><button class="big" data-close>Got it</button></p></div>`;
     if (sheet === "ed") {
       const d = DECKS[ed.d]; if (ed.s >= d.secs.length) ed.s = 0; const list = arr(d, ed.s);
       div.innerHTML = `<div><h2 style="font-size:28px">Edit the cards</h2><p style="color:var(--dim);font-size:15px">Saved only on this iPad. Type {p} for the partner's name and {me} for whoever's turn it is.</p>
@@ -291,7 +342,7 @@ function Phone(force) {
   const wait = t => { app.innerHTML = `<main class="ph">${bar()}<p class="wait">${t}</p></main>`; wireBar(() => send({ t: "safe" }), () => V && paint()); };
   wait("Connecting to the iPad…");
   link = Link.player(me.code, () => ({ t: "join", pid: me.pid, name: me.name }), {
-    msg(m) { if (m.t === "full") { link.end(); return joinForm("That game already has two players. Ask for a seat to be freed on the iPad."); } if (m.t === "v") { V = m.v; paint(); } },
+    msg(m) { if (m.t === "full") { link.end(); return joinForm("That game already has two players. Ask for a seat to be freed on the iPad."); } if (m.t === "v") { V = m.v; const now = Date.now(); if (V.left != null) V.until = now + V.left * 1000; if (V.pop && V.pop.tLeft != null) V.pop.until = now + V.pop.tLeft * 1000; paint(); } },
     status(s) { if (s === "none") { link.end(); joinForm("Can't find that game. Check the letters, and that the game is open on the iPad."); } else if (s === "lost") toast("Lost the iPad. Trying again…"); }
   });
   const known = id => V.hand.includes(id) || V.seen.includes(id);
@@ -305,14 +356,22 @@ function Phone(force) {
     if (V.phase === "lobby") return `<p class="wait">You're in, ${esc(n[V.me])}! Waiting for the game to start on the iPad.</p>`;
     if (V.phase === "end") {
       const e = V.end, w = e.winner === V.me;
-      let h = `<h2>${w ? "You solved it!" : `${esc(n[e.winner])} solved it`}</h2><div class="env">${e.env.map(id => cardHTML(id)).join("")}</div>`;
+      let h = `<h2>${e.winner < 0 ? "Nobody cracked it" : w ? "You win!" : `${esc(n[e.winner])} wins`}</h2>`;
+      if (e.guesses) h += `<p class="note">You guessed ${e.guesses[V.me].map(id => esc(CARD(id).n)).join(", ")}.</p>`;
+      h += `<div class="env">${e.env.map(id => cardHTML(id)).join("")}</div>`;
       if (e.finale) h += `<div class="panel"><h3 style="margin-top:0">Tonight</h3><p class="serif" style="font-size:22px">${esc(e.finale)}</p></div>`;
       else if (w) h += `<h3>Choose how the night ends</h3><div class="fin">${e.choices.map((c, i) => `<button data-fin="${i}">${c === "__own" ? "One of your own dares, drawn at random" : esc(c)}</button>`).join("")}</div>`;
       else h += `<p class="wait">${esc(n[e.winner])} is choosing how the night ends…</p>`;
       return h;
     }
-    if (V.pop) return `<div class="stagecard"><div class="hi">${esc(V.pop.hi)}</div><div class="tx" style="font-size:24px">${esc(V.pop.tx)}</div><div class="row">${V.pop.btns.map(([h, l], j) => `<button class="${j ? "c-no" : "c-yes"}" data-h="${h}">${esc(l)}</button>`).join("")}</div></div>`;
+    if (V.phase === "final") {
+      if (V.final.mine) return `<h2>Locked in</h2><div class="env">${V.final.mine.map(id => cardHTML(id)).join("")}</div><p class="wait">${V.final.other ? "Opening the envelope…" : `Waiting for ${esc(n[1 - V.me])} to lock in…`}</p>`;
+      const a = ui.fin || (ui.fin = {}), ch = ids => ids.map(id => { const k = id[0], i = +id.slice(1); return `<button class="chip ${known(id) ? "known" : ""}" aria-pressed="${a[k] === i}" data-facc="${id}">${esc(CARD(id).n)}</button>`; }).join("");
+      return `<h2>Time's up!</h2><p>Make your final accusation. Whoever gets the most right wins.</p><h3>Who</h3><div class="chips">${ch(ROLES.map((_, i) => "r" + i))}</div><h3>What</h3><div class="chips">${ch(V.items)}</div><h3>Where</h3><div class="chips">${ch(PLACES.map((_, i) => "p" + i))}</div><p style="margin-top:14px"><button class="big" data-do="finGo" ${a.r == null || a.i == null || a.p == null ? "disabled" : ""}>Lock it in</button></p>`;
+    }
+    if (V.pop) return `<div class="stagecard"><div class="hi">${esc(V.pop.hi)}</div>${V.pop.faces ? diceHTML(V.pop.faces) : ""}<div class="tx" style="font-size:24px">${esc(V.pop.tx)}</div>${V.pop.secs ? (V.pop.tLeft != null ? (V.paused ? `<div class="timer">${fmt(V.pop.tLeft)}</div>` : `<div class="timer" data-until="${V.pop.until}">${fmt(V.pop.tLeft)}</div>`) : `<p><button class="ghost dark" data-timer>Start the ${fmt(V.pop.secs)} timer</button></p>`) : ""}<div class="row">${V.pop.btns.map(([h, l], j) => `<button class="${j ? "c-no" : "c-yes"}" data-h="${h}">${esc(l)}</button>`).join("")}</div></div>`;
     if (!mine) return `<p class="wait">${esc(n[V.cur])}'s turn. Watch the iPad.</p>`;
+    if (V.phase === "roll") return `<h2>Your turn</h2><p>Roll the action dice. The result shows on the iPad and here.</p><p style="margin-top:14px"><button class="big" data-do="roll">Roll the dice</button></p>`;
     if (V.phase === "reveal" && V.reveal) { const sh = V.reveal.shown; return `<h2>${esc(n[1 - V.me])}'s answer</h2>` + (sh ? `<p>${esc(n[1 - V.me])} is holding this card, so it's not in the envelope:</p>${cardHTML(sh, "bigcard")}` : `<p>${esc(n[1 - V.me])} holds none of your three cards. Each one is in the envelope… or in your own hand.</p>`) + `<p class="note">Your notebook has been updated.</p><p style="margin-top:14px"><button class="big" data-do="revealDone">Hide it and end my turn</button></p>`; }
     if (V.phase === "sugg") {
       const r = V.room[V.me];
@@ -329,13 +388,15 @@ function Phone(force) {
   function cards() { return `<h2>Your cards</h2><p class="note">None of these are in the envelope. Keep your screen to yourself.</p><div class="cards">${V.hand.map(id => cardHTML(id)).join("")}</div><h2 style="font-size:28px;margin-top:10px">Notebook</h2><p class="note">Highlighted cards could still be in the envelope.</p>${notebook()}`; }
   function paint() {
     if (!V) return;
-    const mine = V.phase !== "lobby" && V.phase !== "end" && V.cur === V.me && (V.phase === "room" || V.phase === "sugg" || V.phase === "reveal");
+    const mine = V.phase === "final" ? !V.final.mine : V.phase !== "lobby" && V.phase !== "end" && V.cur === V.me && (V.phase === "room" || V.phase === "sugg" || V.phase === "reveal" || V.phase === "roll");
     if (mine && !wasMine) { sfx.turn(); tab = "now"; try { navigator.vibrate?.(80); } catch {} }
     wasMine = mine;
     if (V.phase !== "sugg") { ui.r = ui.i = null; }
     if (V.phase !== "room") ui.acc = null;
+    if (V.phase !== "final") ui.fin = null;
     const body = V.phase === "lobby" ? now() : tab === "now" ? now() : cards();
-    const html = `<main class="ph">${bar(`<span class="note" style="color:${DOT[V.me]}">● ${esc(V.names[V.me])}</span>`)}${body}${V.phase !== "lobby" ? `<nav class="tabs"><button data-tab="now" aria-selected="${tab === "now"}">Now</button><button data-tab="cards" aria-selected="${tab === "cards"}">My cards</button></nav>` : ""}${V.paused ? pauseHTML(V.safe) : ""}</main>`;
+    const clk = V.until && V.phase !== "end" && V.phase !== "lobby" ? (V.phase === "final" || V.left === 0 ? `<span class="clock up">0:00</span>` : V.paused ? `<span class="clock">${fmt(V.left)}</span>` : `<span class="clock" data-until="${V.until}">${fmt(V.left)}</span>`) : "";
+    const html = `<main class="ph">${bar(`${clk}<span class="note" style="color:${DOT[V.me]}">● ${esc(V.names[V.me])}</span>`)}${body}${V.phase !== "lobby" ? `<nav class="tabs"><button data-tab="now" aria-selected="${tab === "now"}">Now</button><button data-tab="cards" aria-selected="${tab === "cards"}">My cards</button></nav>` : ""}${V.paused ? pauseHTML(V.safe) : ""}</main>`;
     if (html === last) return; last = html; app.innerHTML = html;
     wireBar(() => send({ t: "safe" }), () => { last = ""; paint(); });
     app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; scrollTo(0, 0); paint(); });
@@ -345,10 +406,13 @@ function Phone(force) {
     app.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => { const k = b.dataset.pick[0], n = +b.dataset.pick.slice(1); ui[k] = ui[k] === n ? null : n; paint(); });
     app.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => { const k = b.dataset.acc[0], n = +b.dataset.acc.slice(1); ui.acc[k] = ui.acc[k] === n ? null : n; paint(); });
     app.querySelectorAll("[data-fin]").forEach(b => b.onclick = () => send({ t: "fin", c: +b.dataset.fin }));
+    app.querySelectorAll("[data-timer]").forEach(b => b.onclick = () => send({ t: "timer", id: V.pop?.id }));
+    app.querySelectorAll("[data-facc]").forEach(b => b.onclick = () => { const k = b.dataset.facc[0], n = +b.dataset.facc.slice(1); ui.fin[k] = ui.fin[k] === n ? null : n; paint(); });
     app.querySelectorAll("[data-do]").forEach(b => b.onclick = () => {
       const d = b.dataset.do;
       if (d === "sugg") send({ t: "sugg", r: ui.r, i: ui.i });
-      if (d === "revealDone" || d === "skipturn") send({ t: d });
+      if (d === "revealDone" || d === "skipturn" || d === "roll") send({ t: d });
+      if (d === "finGo") { const a = ui.fin; send({ t: "finalAcc", r: a.r, i: a.i, p: a.p }); }
       if (d === "acc") { ui.acc = {}; paint(); }
       if (d === "accNo") { ui.acc = null; paint(); }
       if (d === "accGo") { const a = ui.acc; ui.acc = null; send({ t: "acc", r: a.r, i: a.i, p: a.p }); }

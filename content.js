@@ -45,3 +45,13 @@ const LIMITS = [
  ['wine','Wine and drinks',/wine|\bsip\b|glass|drink|toast/i]
 ];
 
+
+/* Action dice: what you do, where, and how. Each list is [teasing, intense]. {p} = the partner. */
+const DICE = {
+  act: { t: [["Kiss", "Trace a fingertip along", "Blow softly on", "Run the feather over", "Plant slow kisses on", "Whisper something wicked against"],
+             ["Nibble", "Slowly lick", "Massage oil into", "Drag an ice cube along", "Give three light taps to", "Kiss your way along"]] },
+  where: { t: [["{p}'s neck", "{p}'s ear", "{p}'s wrists", "{p}'s collarbone", "{p}'s lips", "{p}'s shoulders"],
+               ["{p}'s inner thigh", "{p}'s lower back", "{p}'s stomach", "{p}'s hips", "{p}'s spine", "anywhere {p} points"]] },
+  how: { t: [["for 30 seconds", "slowly, for 20 seconds", "while {p} keeps their hands behind their back", "for 45 seconds, eyes locked", "while {p} tells you how it feels", "for a whole minute"],
+             ["for a whole minute while {p} stays perfectly still", "while {p} wears the blindfold, for 45 seconds", "while {p} kneels, for 30 seconds", "until {p} says please", "with {p}'s wrists held behind their back, for a whole minute", "for 90 seconds"]] }
+};
