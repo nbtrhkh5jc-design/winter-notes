@@ -90,3 +90,19 @@ DICE.act.t.push(["Trace your tongue along", "Kiss, lick and gently bite", "Drip 
 DICE.where.t.push(["{p}'s inner thighs", "{p}'s bottom", "{p}'s bare chest", "{p}'s bare stomach", "{p}'s hipbones", "wherever {p} wants it most"]);
 DICE.how.t.push(["for 90 seconds, clothes off", "while {p} is tied and blindfolded, for a whole minute", "while {p} begs, for 45 seconds", "until {p} moans your name", "with {p} kneeling, for a whole minute", "for two minutes, no stopping"]);
 FINALES.push("The winner undresses the loser completely, very slowly, and they stay that way until morning.", "No more game: just the two of you, every item from tonight, and the whole night ahead.");
+
+/* Secret orders: one each, privately on your phone. {p} = the partner. */
+const SECRETS = [
+ "Get {p} to take off one item of clothing before your next turn, without ever asking for it directly.",
+ "Kiss {p}'s neck three times during their turns, without being asked.",
+ "Get {p} to say 'please' to you.",
+ "Make {p} blush, and get them to admit it.",
+ "Sit in {p}'s lap for at least a minute without explaining why.",
+ "Get {p} to kiss you somewhere below the collarbone.",
+ "Touch {p}'s thigh every time they roll the dice, without saying a word about it.",
+ "Whisper something filthy in {p}'s ear when they least expect it.",
+ "Get {p} to call you Sir, Miss or Boss at least once.",
+ "Lose one item of your own clothing without {p} noticing when it happened.",
+ "Get {p}'s hands on you for ten seconds without asking.",
+ "Leave a love bite or a lipstick mark somewhere on {p} that only you two will see."
+];

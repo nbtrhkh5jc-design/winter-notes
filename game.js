@@ -79,7 +79,8 @@ function Host() {
     ...ITEMS.map((x, i) => ({ id: "i" + i, name: "Scene, what: " + x.n, secs: lv(x), hint: "This sentence follows the who sentence." })),
     { id: "dA", name: "Action dice 1: what you do", secs: lv(DICE.act), hint: "Rolled with dice 2 and 3, e.g. \"Kiss\" + \"{p}'s neck\" + \"for 30 seconds\"." },
     { id: "dW", name: "Action dice 2: where", secs: lv(DICE.where), hint: "Use {p} for the partner, e.g. {p}'s neck." },
-    { id: "dH", name: "Action dice 3: how or how long", secs: lv(DICE.how), hint: "Anything with seconds or minutes gets a countdown timer." }
+    { id: "dH", name: "Action dice 3: how or how long", secs: lv(DICE.how), hint: "Anything with seconds or minutes gets a countdown timer." },
+    { id: "secrets", name: "Secret orders", secs: [{ label: "All", obj: { v: SECRETS }, key: "v" }], hint: "Each of you gets one privately on your phone. Use {p} for the partner." }
   ];
   const ORIG = {}; DECKS.forEach(d => ORIG[d.id] = d.secs.map(x => x.obj[x.key].slice()));
   const arr = (d, i) => d.secs[i].obj[d.secs[i].key];
@@ -89,9 +90,10 @@ function Host() {
 
   const code = store.get("code") || Array.from({ length: 4 }, () => "BCDFGHJKLMNPRSTVWXZ"[Math.floor(Math.random() * 19)]).join(""); store.set("code", code);
   let S = store.get("game", null);
-  const fresh = () => ({ phase: "lobby", seats: [null, null], safe: store.get("safe", "") || "Red", heat: store.get("heat", 2), env: null, deck: [], hands: [[], []], seen: [[], []], turn: 0, room: [-1, -1], lose: [0, 0], q: [], popId: 0, lastSugg: null, shown: null, winner: -1, finale: "", paused: false, log: "", len: store.get("len", 45), dice: store.get("dice", 1), endAt: 0, pausedAt: 0, final: null });
+  const fresh = () => ({ phase: "lobby", seats: [null, null], safe: store.get("safe", "") || "Red", heat: store.get("heat", 2), env: null, deck: [], hands: [[], []], seen: [[], []], turn: 0, room: [-1, -1], lose: [0, 0], q: [], popId: 0, lastSugg: null, shown: null, winner: -1, finale: "", paused: false, log: "", len: store.get("len", 45), dice: store.get("dice", 1), endAt: 0, pausedAt: 0, final: null, opt: store.get("opt", { sec: true, skipF: false, full: false }) });
   if (!S || !S.seats) S = fresh();
   if (S.len == null) { S.len = store.get("len", 45); S.dice = store.get("dice", 1); }
+  if (!S.opt) S.opt = store.get("opt", { sec: true, skipF: false, full: false });
   const names = () => S.seats.map((s, i) => s?.name || `Player ${i + 1}`);
   const cur = () => S.turn % 2, oth = () => 1 - cur();
   const save = () => store.set("game", S);
@@ -122,6 +124,8 @@ function Host() {
     if (S.phase === "reveal" && k === cur()) v.reveal = { shown: S.shown, sugg: S.lastSugg };
     if (S.phase === "end") { v.end = { winner: S.winner, env: S.env, finale: S.finale, choices: finales(), guesses: S.final && S.final.g }; }
     if (S.endAt) v.left = Math.max(0, Math.ceil((S.endAt - (S.paused ? S.pausedAt : Date.now())) / 1000));
+    if (S.phase !== "lobby") { v.secret = S.sec && S.sec[k] ? fill(S.sec[k], k, n) : null; v.partnerHasSecret = !!(S.sec && S.sec[1 - k]); v.secOn = S.opt.sec; v.bonus = S.bonus && S.bonus[k]; v.noAcc = noAcc(); }
+    if (S.claim) v.claim = { kind: S.claim.kind, mine: S.claim.ask === k, who: S.claim.who, text: fill(S.claim.text, S.claim.who, n), waiting: S.claim.ask !== k };
     if (S.phase === "final") v.final = { mine: S.final.g[k], other: !!S.final.g[1 - k] };
     return v;
   }
@@ -139,6 +143,7 @@ function Host() {
     S.hands.forEach(h => h.sort());
     S.seen = [[], []]; S.turn = 0; S.room = [-1, -1]; S.lose = [0, 0]; S.winner = -1; S.q = []; S.finale = ""; S.paused = false; S.lastSugg = null; S.shown = null;
     S.endAt = S.len ? Date.now() + S.len * 60000 : 0; S.pausedAt = 0; S.final = null; S.endWarned = 0;
+    S.skips = [0, 0]; S.claim = null; S.bonus = [null, null]; S.secUsed = []; S.secN = [0, 0]; S.sec = [null, null]; if (S.opt.sec) { dealSecret(0); dealSecret(1); }
     S.phase = turnPhase(); S.log = `${names()[0]} goes first. Look at your cards on your phones.`;
     sfx.low(); save(); send(); render();
   }
@@ -153,6 +158,9 @@ function Host() {
     if (S.winner < 0) { const f = FINALES.filter(x => !blocked(x)); S.finale = f.length ? rnd(f) : "Finish the night however you both like."; }
     S.phase = "end"; S.log = ""; sfx.win();
   }
+  function dealSecret(k) { if (S.secN[k] >= 3) { S.sec[k] = null; return; } const l = SECRETS.filter(x => !blocked(x) && !S.secUsed.includes(x)); if (!l.length) { S.sec[k] = null; return; } const t = rnd(l); S.secUsed.push(t); S.sec[k] = t; S.secN[k]++; }
+  function quietPop(p) { S.popId++; p.id = S.popId; S.q.push(p); } // shows a card without changing whose move it is
+  const noAcc = () => S.opt.full && S.endAt && !timeUp();
   function rollDice() { const f = k => lines(DICE[k].t) || ""; return [f("act"), f("where"), f("how")]; }
   function pushPop(p) { S.popId++; p.id = S.popId; S.q.push(p); S.phase = "pop"; }
   function popView() {
@@ -160,7 +168,9 @@ function Host() {
     if (it.type === "room") { hi = `${n[me]} enters ${PLACES[S.room[me]].n}.` + (it.own ? " One of your own dares:" : ""); tx = fill(it.text, me, n); btns = [["ok", "Done"], ["swap", "Swap it"], ["skip", "Skip"]]; }
     else if (it.type === "scene") { hi = `${n[me]} suggests ${ROLES[it.r].n}, with the ${ITEMS[it.i].n.toLowerCase()}, in ${PLACES[it.p].n}.`; tx = fill(it.text, me, n); btns = [["ok", "Scene played"], ["swap", "Swap the scene"], ["skip", "Skip the scene"]]; }
     else if (it.type === "forfeit") { hi = `Wrong! The envelope stays sealed, and ${n[me]} misses a turn. Forfeit:`; tx = fill(it.text, me, n); btns = [["ok", "Paid"], ["swap", "Swap it"], ["skip", "Let them off"]]; }
+    else if (it.type === "sforfeit") { hi = it.why === "skip" ? `${n[me]} has skipped three cards. Forfeit:` : `${n[1 - me]} caught ${n[me]}'s secret order: "${fill(it.order, me, n)}". Forfeit:`; tx = fill(it.text, me, n); btns = [["ok", "Paid"], ["swap", "Swap it"], ["free", "Let them off"]]; }
     else if (it.type === "dice") { hi = `${n[me]} rolls the action dice.`; tx = fill(`${it.faces[0]} ${it.faces[1]}, ${it.faces[2]}.`, me, n); btns = [["ok", "Done"], ["swap", "Roll again"], ["skip", "Skip"]]; }
+    if (S.opt.skipF && it.type !== "forfeit" && it.type !== "sforfeit") btns = btns.map(b => b[0] === "skip" ? ["skip", `Skip (${S.skips[me]}/3)`] : b).concat([["free", "Hard no (free)"]]);
     const secs = secsOf(tx), pv = { id: it.id, type: it.type, who: me, hi, tx, btns, secs };
     if (it.type === "dice") pv.faces = it.faces.map(x => fill(x, me, n));
     if (it.tEnd) pv.tLeft = Math.max(0, Math.ceil((it.tEnd - (S.paused ? S.pausedAt : Date.now())) / 1000));
@@ -170,8 +180,15 @@ function Host() {
   function forfeitText(it) { const l = forfeits.filter(x => !blocked(x) && x !== it.text); it.text = l.length ? rnd(l) : "Kiss {p} wherever they point."; }
   function closePop(r) {
     const it = S.q[0]; if (!it) return;
-    if (r === "swap") { it.tEnd = 0; it.rang = 0; if (it.type === "dice") { it.faces = rollDice(); S.popId++; it.id = S.popId; sfx.card(); return; } if (it.type === "room") { it.text = lines(PLACES[S.room[it.who]].t, it.text) || it.text; it.own = false; } else if (it.type === "scene") sceneText(it); else forfeitText(it); S.popId++; it.id = S.popId; sfx.card(); return; }
+    if (r === "swap") { if (it.type === "sforfeit") { forfeitText(it); S.popId++; it.id = S.popId; return; } it.tEnd = 0; it.rang = 0; if (it.type === "dice") { it.faces = rollDice(); S.popId++; it.id = S.popId; sfx.card(); return; } if (it.type === "room") { it.text = lines(PLACES[S.room[it.who]].t, it.text) || it.text; it.own = false; } else if (it.type === "scene") sceneText(it); else forfeitText(it); S.popId++; it.id = S.popId; sfx.card(); return; }
     S.q.shift();
+    if (it.type === "sforfeit") return;
+    if (r === "skip" && S.opt.skipF && it.type !== "forfeit") { S.skips[it.who]++; if (S.skips[it.who] >= 3) { S.skips[it.who] = 0; const f = { type: "sforfeit", who: it.who, why: "skip" }; forfeitText(f); S.pendingF = f; } }
+    if (r === "free") r = "skip";
+    closeNext(it);
+    if (S.pendingF && S.phase !== "final" && S.phase !== "end") { quietPop(S.pendingF); } S.pendingF = null;
+  }
+  function closeNext(it) {
     if (it.type === "dice") { S.phase = "room"; S.log = ""; if (timeUp()) startFinal(); }
     else if (it.type === "room") { S.phase = "sugg"; S.log = `${names()[it.who]} is choosing a suggestion on their phone.`; }
     else if (it.type === "scene") {
@@ -189,6 +206,14 @@ function Host() {
     else if (m.t === "pz") { if (!S.paused) return; S.paused = false; const gap = Date.now() - (S.pausedAt || Date.now()); if (S.endAt) S.endAt += gap; if (S.q[0] && S.q[0].tEnd) S.q[0].tEnd += gap; if (m.v === "a" && S.q[0]) closePop("skip"); if (m.v === "r") { S.phase = "lobby"; S.q = []; S.env = null; S.log = ""; } }
     else if (S.paused) return;
     else if (m.t === "pop") { if (S.q[0] && m.id === S.q[0].id) closePop(m.h); }
+    else if (S.q.length && ["room", "sugg", "acc", "roll", "revealDone", "skipturn"].includes(m.t)) return;
+    else if (m.t === "addDare") { const t = String(m.text || "").trim().slice(0, 300); if (t.length < 3) return; own.push(t); store.set("own", own); toast("A secret dare was added"); }
+    else if (m.t === "secDone") { if (k < 0 || !S.sec[k] || S.claim || S.phase === "final" || S.phase === "end") return; S.claim = { kind: "done", who: k, ask: 1 - k, text: S.sec[k] }; }
+    else if (m.t === "secCatch") { if (k < 0 || !S.sec[1 - k] || S.claim || S.phase === "final" || S.phase === "end") return; S.claim = { kind: "catch", who: 1 - k, ask: 1 - k, by: k, text: S.sec[1 - k] }; }
+    else if (m.t === "claim") { const c = S.claim; if (!c || k !== c.ask) return; S.claim = null;
+      if (m.yes && c.kind === "done") { const o = 1 - c.who, pool = S.hands[o].filter(id => !S.seen[c.who].includes(id)); if (pool.length) { const id = rnd(pool); S.seen[c.who].push(id); S.bonus[c.who] = { n: Date.now(), id }; } sfx.reveal(); toast(`${names()[c.who]} pulled off a secret order!`); dealSecret(c.who); }
+      if (m.yes && c.kind === "catch") { const f = { type: "sforfeit", who: c.who, why: "caught", order: c.text }; forfeitText(f); quietPop(f); sfx.bad(); dealSecret(c.who); }
+    }
     else if (m.t === "timer") { const it = S.q[0]; if (!it || m.id !== it.id) return; const sec = popView().secs; if (!sec) return; it.tEnd = Date.now() + sec * 1000; it.rang = 0; sfx.turn(); }
     else if (m.t === "roll") { if (S.phase !== "roll" || (k !== me && k !== -1)) return; pushPop({ type: "dice", who: me, faces: rollDice() }); sfx.card(); }
     else if (m.t === "finalAcc") { if (S.phase !== "final" || k < 0 || S.final.g[k]) return; const g = ["r" + m.r, "i" + m.i, "p" + m.p]; if (!ROLES[m.r] || !S.deck.includes(g[1]) || !PLACES[m.p]) return; S.final.g[k] = g; S.final.order.push(k); if (S.final.g[0] && S.final.g[1]) finishFinal(); }
@@ -196,7 +221,7 @@ function Host() {
     else if (m.t === "skipturn") { if (S.phase !== "room" || k !== me || !S.lose[k]) return; S.lose[k] = 0; endTurn(); }
     else if (m.t === "sugg") { if (S.phase !== "sugg" || k !== me) return; const r = +m.r, i = +m.i; if (!ROLES[r] || !S.deck.includes("i" + i)) return; const it = { type: "scene", who: k, r, i, p: S.room[k] }; sceneText(it); pushPop(it); sfx.card(); }
     else if (m.t === "revealDone") { if (S.phase !== "reveal" || k !== me) return; endTurn(); }
-    else if (m.t === "acc") { if (S.phase !== "room" || k !== me || S.lose[k]) return; const g = ["r" + m.r, "i" + m.i, "p" + m.p]; if (g.join() === S.env.join()) { S.winner = k; S.phase = "end"; S.log = ""; sfx.win(); } else { sfx.bad(); S.lose[k] = 1; const it = { type: "forfeit", who: k }; forfeitText(it); pushPop(it); S.log = `${names()[k]} made a wrong accusation.`; } }
+    else if (m.t === "acc") { if (S.phase !== "room" || k !== me || S.lose[k] || noAcc()) return; const g = ["r" + m.r, "i" + m.i, "p" + m.p]; if (g.join() === S.env.join()) { S.winner = k; S.phase = "end"; S.log = ""; sfx.win(); } else { sfx.bad(); S.lose[k] = 1; const it = { type: "forfeit", who: k }; forfeitText(it); pushPop(it); S.log = `${names()[k]} made a wrong accusation.`; } }
     else if (m.t === "fin") { if (S.phase !== "end" || k !== S.winner) return; const c = finales()[+m.c]; if (c == null) return; S.finale = c === "__own" ? fill(rnd(own), k, names()) : c; sfx.reveal(); }
     save(); send(); render();
   }
@@ -223,6 +248,7 @@ function Host() {
       const say = S.phase === "roll" ? `${n[me]}, roll the action dice on your phone.` : S.phase === "room" ? (S.lose[me] ? `${n[me]} misses this turn. Tap "Skip my turn" on your phone.` : `${n[me]}'s turn. Choose a room on your phone, or make an accusation.`) : S.log;
       stage = `<div class="stage"><small class="status">Turn ${Math.floor(S.turn / 2) + 1}</small><div class="serif">${esc(n[me])}'s turn</div><p class="status">${esc(say || S.log)}</p>${S.phase === "roll" ? `<button class="big" id="hroll">Roll the dice here</button>` : ""}</div>`;
     }
+    if (S.claim && S.phase !== "end") stage += `<p class="status">${S.claim.kind === "done" ? `${esc(n[S.claim.who])} says they've pulled off a secret order. ${esc(n[S.claim.ask])}, confirm on your phone.` : `${esc(n[S.claim.by])} thinks they've caught ${esc(n[S.claim.who])}'s secret order…`}</p>`;
     const rooms = PLACES.map((pl, i) => `<div class="rm" role="img" aria-label="${esc(pl.n)}">${roomSVG(i)}${esc(pl.n.replace(/^The /, ""))}<span class="tk">${[0, 1].map(k => S.room[k] === i ? `<i style="background:${DOT[k]}" title="${esc(n[k])}"></i>` : "").join("")}</span></div>`).join("");
     const who = [0, 1].map(k => `<div class="seat ${S.phase !== "end" && cur() === k ? "on" : ""}"><b style="color:${DOT[k]}">●</b> ${esc(n[k])}<div class="off">${online(k) ? "phone connected" : "phone not connected"}${S.lose[k] && S.phase !== "end" ? " · misses a turn" : ""}</div></div>`).join("");
     app.innerHTML = `<main>${bar(`${clockHTML()}<span class="note">${code}</span>`)}<div class="hostgrid"><div>${stage}</div><div><div class="seats">${who}</div><div class="rooms">${rooms}</div><p class="status">${esc(status)}</p><p><button class="ghost" id="leave" style="width:100%">End this game</button></p></div></div>${S.paused ? pauseHTML(S.safe) : ""}</main>`;
@@ -254,6 +280,10 @@ function Host() {
       <label>How intense?</label><div class="seg" id="heat"><button data-n="1" aria-pressed="${S.heat === 1}">Teasing</button><button data-n="2" aria-pressed="${S.heat === 2}">Intense</button><button data-n="3" aria-pressed="${S.heat === 3}">Scorching</button></div>
       <label>Game length</label><div class="seg" id="len">${[[0, "No clock"], [30, "30 min"], [45, "45 min"], [60, "1 hour"], [90, "1½ hours"]].map(([v, l]) => `<button data-n="${v}" aria-pressed="${S.len === v}">${l}</button>`).join("")}</div>
       <label>Action dice</label><div class="seg" id="dice">${[[1, "Every turn"], [2, "Every other turn"], [0, "Off"]].map(([v, l]) => `<button data-n="${v}" aria-pressed="${S.dice === v}">${l}</button>`).join("")}</div>
+      <label>Extras</label><div class="limits" id="opts">
+        <label><input type="checkbox" data-o="sec" ${S.opt.sec ? "checked" : ""}>Secret orders on your phones</label>
+        <label><input type="checkbox" data-o="skipF" ${S.opt.skipF ? "checked" : ""}>Every third skip costs a forfeit (only if you both agree; "Hard no" is always free)</label>
+        <label><input type="checkbox" data-o="full" ${S.opt.full ? "checked" : ""}>Play the full clock: no accusations until time's up</label></div>
       <p style="margin-top:20px"><button class="big" id="start" ${S.seats[0] && S.seats[1] ? "" : "disabled"}>${S.seats[0] && S.seats[1] ? "Break the seal" : "Waiting for both phones"}</button></p>
       <div class="row" style="margin-top:12px"><button class="ghost" id="limBtn">Limits${limits.length ? ` (${limits.length})` : ""}</button><button class="ghost" id="ownBtn">Your own dares${own.length ? ` (${own.length})` : ""}</button></div>
       <div class="row" style="margin-top:10px"><button class="ghost" id="roomBtn">Room actions</button><button class="ghost" id="diceBtn">Edit the dice</button></div>
@@ -263,6 +293,7 @@ function Host() {
     wireBar(() => {}, render);
     $("start").onclick = () => { if (S.seats[0] && S.seats[1]) start(); };
     $("safe").oninput = e => store.set("safe", e.target.value);
+    app.querySelectorAll("[data-o]").forEach(c => c.onchange = () => { S.opt[c.dataset.o] = c.checked; store.set("opt", S.opt); save(); });
     $("len").onclick = e => { const b = e.target.closest("button"); if (!b) return; S.len = +b.dataset.n; store.set("len", S.len); save(); render(); };
     $("dice").onclick = e => { const b = e.target.closest("button"); if (!b) return; S.dice = +b.dataset.n; store.set("dice", S.dice); save(); render(); };
     $("roomBtn").onclick = () => openEd(DECKS.findIndex(d => d.id === "p0"));
@@ -337,7 +368,7 @@ function Phone(force) {
   const me = store.get("me", {});
   if (!force && (!me.pid || !me.name || (join && me.code !== join))) return joinForm();
   if (join) me.code = join;
-  let link, V = null, tab = "now", ui = {}, wasMine = false, last = "";
+  let link, V = null, tab = "now", ui = {}, wasMine = false, last = "", lastBonus = 0;
   const send = m => link?.send(m);
   const wait = t => { app.innerHTML = `<main class="ph">${bar()}<p class="wait">${t}</p></main>`; wireBar(() => send({ t: "safe" }), () => V && paint()); };
   wait("Connecting to the iPad…");
@@ -381,11 +412,25 @@ function Phone(force) {
       if (V.lose[V.me]) return `<p class="wait">You miss this turn after your wrong accusation.</p><p><button class="big" data-do="skipturn">Skip my turn</button></p>`;
       if (ui.acc) { const a = ui.acc, ch = (k, ids) => ids.map(id => { const i = +id.slice(1); return `<button class="chip ${known(id) ? "known" : ""}" aria-pressed="${a[k] === i}" data-acc="${id}">${esc(CARD(id).n)}</button>`; }).join("");
         return `<h2>Your accusation</h2><p class="note">All three right and you win. Any wrong: a forfeit and a missed turn.</p><h3>Who</h3><div class="chips">${ch("r", ROLES.map((_, i) => "r" + i))}</div><h3>What</h3><div class="chips">${ch("i", V.items)}</div><h3>Where</h3><div class="chips">${ch("p", PLACES.map((_, i) => "p" + i))}</div><div class="row" style="margin-top:14px"><button class="big" data-do="accGo" ${a.r == null || a.i == null || a.p == null ? "disabled" : ""}>Open the envelope</button><button class="ghost" data-do="accNo">Not yet</button></div>`; }
-      return `<h2>Your turn</h2><p>Choose a room. You can't stay where you are.</p><div class="rooms">${PLACES.map((pl, i) => `<button class="rm" data-room="${i}" ${V.room[V.me] === i ? "disabled" : ""}>${roomSVG(i)}${esc(pl.n.replace(/^The /, ""))}<span class="tk">${[0, 1].map(k => V.room[k] === i ? `<i style="background:${DOT[k]}"></i>` : "").join("")}</span></button>`).join("")}</div><p><button class="ghost" data-do="acc" style="width:100%">Make an accusation</button></p>`;
+      return `<h2>Your turn</h2><p>Choose a room. You can't stay where you are.</p><div class="rooms">${PLACES.map((pl, i) => `<button class="rm" data-room="${i}" ${V.room[V.me] === i ? "disabled" : ""}>${roomSVG(i)}${esc(pl.n.replace(/^The /, ""))}<span class="tk">${[0, 1].map(k => V.room[k] === i ? `<i style="background:${DOT[k]}"></i>` : "").join("")}</span></button>`).join("")}</div><p>${V.noAcc ? `<button class="ghost" style="width:100%" disabled>Accusations open when time's up</button>` : `<button class="ghost" data-do="acc" style="width:100%">Make an accusation</button>`}</p>`;
     }
     return `<p class="wait">Watch the iPad.</p>`;
   }
-  function cards() { return `<h2>Your cards</h2><p class="note">None of these are in the envelope. Keep your screen to yourself.</p><div class="cards">${V.hand.map(id => cardHTML(id)).join("")}</div><h2 style="font-size:28px;margin-top:10px">Notebook</h2><p class="note">Highlighted cards could still be in the envelope.</p>${notebook()}`; }
+  function extras() {
+    let h = "";
+    if (V.secOn && V.phase !== "end" && V.phase !== "final") {
+      h += `<div class="panel"><h3 style="margin-top:0">Your secret order</h3>${V.secret ? `<p class="serif" style="font-size:21px">${esc(V.secret)}</p><p class="note">Pull it off without being caught. If ${esc(V.names[1 - V.me])} agrees you did it, you get a bonus clue.</p><button class="ghost" data-do="secDone" style="width:100%" ${V.claim ? "disabled" : ""}>I did it!</button>` : `<p class="note">No more orders this game.</p>`}
+        ${V.partnerHasSecret ? `<button class="ghost" data-do="secCatch" style="width:100%;margin-top:8px" ${V.claim ? "disabled" : ""}>I've caught ${esc(V.names[1 - V.me])}'s secret order</button>` : ""}</div>`;
+    }
+    if (V.phase !== "end") h += `<div class="panel"><h3 style="margin-top:0">Slip in a secret dare</h3><p class="note">It's saved on the iPad and stays hidden until it comes up.</p><textarea id="myDare" rows="3" maxlength="300" placeholder="Type your dare. {p} = your partner's name"></textarea><p><button class="ghost" data-do="addDare" style="width:100%;margin-top:8px">Add it</button></p></div>`;
+    return h;
+  }
+  function claimBox() {
+    const c = V.claim; if (!c || !c.mine) return "";
+    return c.kind === "done" ? `<div class="panel"><h3 style="margin-top:0">${esc(V.names[c.who])} says they pulled off their secret order</h3><p class="serif" style="font-size:20px">"${esc(c.text)}"</p><p>Did they?</p><div class="row"><button class="big" data-claim="1">Yes, they did</button><button class="ghost" data-claim="0">No</button></div></div>`
+      : `<div class="panel"><h3 style="margin-top:0">${esc(V.names[1 - V.me])} thinks they've caught your secret order</h3><p>Your order was: "${esc(c.text)}". Did they catch you?</p><div class="row"><button class="big" data-claim="1">Yes, caught</button><button class="ghost" data-claim="0">No</button></div></div>`;
+  }
+  function cards() { return extras() + `<h2>Your cards</h2><p class="note">None of these are in the envelope. Keep your screen to yourself.</p><div class="cards">${V.hand.map(id => cardHTML(id)).join("")}</div><h2 style="font-size:28px;margin-top:10px">Notebook</h2><p class="note">Highlighted cards could still be in the envelope.</p>${notebook()}`; }
   function paint() {
     if (!V) return;
     const mine = V.phase === "final" ? !V.final.mine : V.phase !== "lobby" && V.phase !== "end" && V.cur === V.me && (V.phase === "room" || V.phase === "sugg" || V.phase === "reveal" || V.phase === "roll");
@@ -394,10 +439,12 @@ function Phone(force) {
     if (V.phase !== "sugg") { ui.r = ui.i = null; }
     if (V.phase !== "room") ui.acc = null;
     if (V.phase !== "final") ui.fin = null;
-    const body = V.phase === "lobby" ? now() : tab === "now" ? now() : cards();
+    if (V.bonus && V.bonus.n !== lastBonus) { lastBonus = V.bonus.n; toast("Bonus clue: " + CARD(V.bonus.id).n); }
+    if (V.claim && V.claim.mine) tab = "now";
+    const body = V.phase === "lobby" ? now() : tab === "now" ? claimBox() + now() : cards();
     const clk = V.until && V.phase !== "end" && V.phase !== "lobby" ? (V.phase === "final" || V.left === 0 ? `<span class="clock up">0:00</span>` : V.paused ? `<span class="clock">${fmt(V.left)}</span>` : `<span class="clock" data-until="${V.until}">${fmt(V.left)}</span>`) : "";
     const html = `<main class="ph">${bar(`${clk}<span class="note" style="color:${DOT[V.me]}">● ${esc(V.names[V.me])}</span>`)}${body}${V.phase !== "lobby" ? `<nav class="tabs"><button data-tab="now" aria-selected="${tab === "now"}">Now</button><button data-tab="cards" aria-selected="${tab === "cards"}">My cards</button></nav>` : ""}${V.paused ? pauseHTML(V.safe) : ""}</main>`;
-    if (html === last) return; last = html; app.innerHTML = html;
+    if (html === last) return; last = html; const keep = $("myDare")?.value; app.innerHTML = html; if (keep && $("myDare")) $("myDare").value = keep;
     wireBar(() => send({ t: "safe" }), () => { last = ""; paint(); });
     app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; scrollTo(0, 0); paint(); });
     app.querySelectorAll("[data-h]").forEach(b => b.onclick = () => send({ t: "pop", h: b.dataset.h, id: V.pop?.id }));
@@ -407,11 +454,14 @@ function Phone(force) {
     app.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => { const k = b.dataset.acc[0], n = +b.dataset.acc.slice(1); ui.acc[k] = ui.acc[k] === n ? null : n; paint(); });
     app.querySelectorAll("[data-fin]").forEach(b => b.onclick = () => send({ t: "fin", c: +b.dataset.fin }));
     app.querySelectorAll("[data-timer]").forEach(b => b.onclick = () => send({ t: "timer", id: V.pop?.id }));
+    app.querySelectorAll("[data-claim]").forEach(b => b.onclick = () => send({ t: "claim", yes: b.dataset.claim === "1" }));
     app.querySelectorAll("[data-facc]").forEach(b => b.onclick = () => { const k = b.dataset.facc[0], n = +b.dataset.facc.slice(1); ui.fin[k] = ui.fin[k] === n ? null : n; paint(); });
     app.querySelectorAll("[data-do]").forEach(b => b.onclick = () => {
       const d = b.dataset.do;
       if (d === "sugg") send({ t: "sugg", r: ui.r, i: ui.i });
       if (d === "revealDone" || d === "skipturn" || d === "roll") send({ t: d });
+      if (d === "secDone" || d === "secCatch") send({ t: d });
+      if (d === "addDare") { const t = ($("myDare").value || "").trim(); if (t.length < 3) return toast("Type a dare first"); send({ t: "addDare", text: t }); $("myDare").value = ""; toast("Added. It's a secret"); }
       if (d === "finGo") { const a = ui.fin; send({ t: "finalAcc", r: a.r, i: a.i, p: a.p }); }
       if (d === "acc") { ui.acc = {}; paint(); }
       if (d === "accNo") { ui.acc = null; paint(); }
