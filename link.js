@@ -14,7 +14,8 @@ const Link = (() => {
       if (m.t === "join") { const id = String(m.pid || "").slice(0, 24); if (!id) return; conn.pid = id; const old = conns.get(id); conns.set(id, conn); if (old && old !== conn && !old.relay) try { old.close(); } catch {} cb.join(id, m); return; }
       if (!conn.pid) return put(conn, { t: "again" });
       if (conns.get(conn.pid) !== conn) { if (conns.has(conn.pid)) return; conns.set(conn.pid, conn); cb.join(conn.pid, { t: "back" }); }
-      if (m.t !== "ping") cb.msg(conn.pid, m);
+      if (m.t === "ping") return put(conn, { t: "pong" }); // lets a phone notice when the iPad has gone
+      cb.msg(conn.pid, m);
     };
     const drop = conn => { if (conn.pid && conns.get(conn.pid) === conn) { conns.delete(conn.pid); cb.lost(conn.pid); } };
     const open = (tries = 0) => {
@@ -37,18 +38,18 @@ const Link = (() => {
 
   /* hello() is the join message. cb: msg(message), status("on" | "lost" | "none") */
   function player(code, hello, cb) {
-    let peer = null, conn = null, relay = null, dead = false, joined = false, tries = 0, again = 0, giveUp = 0;
+    let peer = null, conn = null, relay = null, dead = false, joined = false, tries = 0, again = 0, giveUp = 0, heard = Date.now(), up = false, relayWorks = false;
     const send = m => { try { relay ? relay.send(m) : conn?.open && conn.send(m); } catch {} };
-    const got = m => { if (dead || !m || typeof m !== "object") return; if (m.t === "again") return send(hello()); if (!joined) { joined = true; clearTimeout(giveUp); } tries = 0; cb.status("on"); cb.msg(m); };
+    const got = m => { if (dead || !m || typeof m !== "object") return; heard = Date.now(); up = true; if (relay) relayWorks = true; if (m.t === "again") return send(hello()); if (!joined) { joined = true; clearTimeout(giveUp); } tries = 0; cb.status("on"); if (m.t !== "pong") cb.msg(m); };
     const useRelay = () => {
       if (relay || dead) return; try { peer?.destroy(); } catch {} peer = conn = null; clearTimeout(again);
-      relay = Relay.player(code, hello().pid, got, () => { send(hello()); if (!joined) giveUp = setTimeout(() => !joined && cb.status("none"), 9000); }, () => { if (!joined) cb.status("none"); else { relay = null; retry(); } });
+      relay = Relay.player(code, hello().pid, got, () => { heard = Date.now(); up = true; send(hello()); if (!joined) giveUp = setTimeout(() => !joined && cb.status("none"), 9000); }, () => { if (!joined) cb.status("none"); else { try { relay?.end(); } catch {} relay = null; relayWorks = false; tries = 0; retry(); } });
     };
-    const retry = () => { if (dead) return; cb.status("lost"); clearTimeout(again); if (++tries > 3) return useRelay(); again = setTimeout(open, 900 * tries); };
+    const retry = () => { if (dead) return; up = false; cb.status("lost"); clearTimeout(again); if (++tries > 3 || relayWorks) return useRelay(); again = setTimeout(open, 900 * tries); };
     const dial = () => {
       if (dead || relay) return; const c = conn = peer.connect(PREFIX + code, { reliable: true });
       setTimeout(() => { if (conn === c && !c.open && !relay) joined ? retry() : useRelay(); }, 7000);
-      c.on("open", () => c.send(hello())); c.on("data", m => conn === c && got(m)); c.on("close", () => conn === c && !relay && retry()); c.on("error", () => {});
+      c.on("open", () => { heard = Date.now(); up = true; c.send(hello()); }); c.on("data", m => conn === c && got(m)); c.on("close", () => conn === c && !relay && retry()); c.on("error", () => {});
     };
     const open = () => {
       if (dead || relay) return; if (noRTC) return useRelay(); if (peer && !peer.destroyed && peer.open) return dial();
@@ -56,8 +57,12 @@ const Link = (() => {
       me.on("disconnected", () => setTimeout(() => { try { if (!dead && me === peer && !me.destroyed) me.reconnect(); } catch {} }, 1000));
       me.on("error", e => { if (dead || me !== peer || relay) return; if (e.type === "peer-unavailable") return joined ? retry() : useRelay(); if (!conn?.open) joined ? retry() : useRelay(); });
     };
-    open(); const ping = setInterval(() => send({ t: "ping" }), 4000);
-    const wake = () => { if (document.hidden || dead) return; if (relay || conn?.open) send(hello()); else { tries = 0; retry(); } }; document.addEventListener("visibilitychange", wake);
+    open(); /* A crashed or sleeping iPad never says goodbye, so if it has gone quiet, drop the line and dial again. */
+    const ping = setInterval(() => {
+      if (joined && up && !document.hidden && Date.now() - heard > 14000) { try { relay?.end(); } catch {} relay = null; const c = conn; conn = null; try { c?.close(); } catch {} try { peer?.destroy(); } catch {} peer = null; tries = 0; return retry(); }
+      send({ t: "ping" });
+    }, 4000);
+    const wake = () => { if (document.hidden || dead) return; heard = Math.max(heard, Date.now() - 8000); if (relay || conn?.open) send(hello()); else { tries = 0; retry(); } }; document.addEventListener("visibilitychange", wake);
     return { send, end() { dead = true; clearInterval(ping); clearTimeout(again); clearTimeout(giveUp); document.removeEventListener("visibilitychange", wake); try { peer?.destroy(); } catch {} try { relay?.end(); } catch {} } };
   }
   return { host, player };
