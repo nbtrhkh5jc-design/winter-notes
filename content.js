@@ -35,14 +35,14 @@ const FORFEITS0 = ["Take off one item of clothing of {p}'s choosing.","Follow on
 const FINALES = ["The winner plays the role from the envelope. The loser follows their lead for the rest of the night.","Tonight's scene: the role, the item and the room from the envelope, with no time limit.","The winner writes tonight's contract: three clauses, signed with a kiss.","The loser wears the blindfold, and the winner decides what happens next."];
 const HI = ["Your scene, darling.","Velvet is watching.","Do exactly as it says.","No rushing this one.","Take your time."];
 const LIMITS = [
- ['clothes','Taking clothes off',/cloth|undress|undo|button|zip|take off|remove one/i],
- ['restraint','Ties, cuffs and restraints',/\btie\b|tie {p}|tied|cuff|bind|wrists? (in|with)|behind their back/i],
+ ['clothes','Taking clothes off',/cloth|undress|\bundo\b|button|zip|take (\S+ )?off|remove one|strip|underwear|naked|\bnude|\bbare\b|unwrap|lingerie|nothing (but|else)/i],
+ ['restraint','Ties, cuffs and restraints',/\bties?\b|\btying\b|tied|cuff|\bbind|\bbound\b|restrain|\bpin(s|ned)?\b|wrists? (in|with|against|above|behind|held|to )|(round|around) (their|your|your own|{p}'s) wrists?|hands (held )?behind|behind (their|your) back/i],
  ['blindfold','Blindfolds',/blindfold/i],
- ['impact','Taps and spanking (riding crop)',/\btaps?\b|crop|spank/i],
+ ['impact','Taps and spanking (riding crop)',/\btaps?\b|\bcrop|spank|swat|smack|\bslap|\bwhip|paddle|punish/i],
  ['ice','Ice',/\bice\b/i],
- ['oil','Massage oil',/\boil\b/i],
- ['kneel','Kneeling',/kneel/i],
- ['wine','Wine and drinks',/wine|\bsip\b|glass|drink|toast/i]
+ ['oil','Massage oil',/\boil(s|ed|y)?\b/i],
+ ['kneel','Kneeling',/kneel|knelt|(on|to) (their|your|both|bended|one) knees?|\bbended knee/i],
+ ['wine','Wine and drinks',/wine|\bsips?\b|glass|drink|toast|champagne|cocktail|bottle/i]
 ];
 
 
